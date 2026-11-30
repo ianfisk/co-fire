@@ -56,10 +56,35 @@ def train_epoch(
     return total_loss / total_examples
 
 
-def correctly_classified(y_hat, y):
+def correctly_classified(y_hat, y, select=None):
     """Return the number of correct predictions in a batch."""
     y_hat = y_hat.argmax(dim=1)  # Logits -> one predicted class
+    if select is not None:
+        mask = select(y)
+        y_hat = y_hat[mask]
+        y = y[mask]
     return (y_hat == y).type(torch.float32).sum().item()
+
+
+def evaluate_accuracy(
+        model: nn.Module,
+        data_loader: DataLoader[TensorDataset],
+        select: Callable[[torch.Tensor], torch.Tensor]) -> float:
+    """
+    Return accuracy of the model over the given data loader with a mask function applied to the
+    true labels, `y`. E.g., this function can be used to measure accuracy on one surface-fuel code
+    at a time with `select=lambda y: y == code`.
+    """
+    model.eval()
+    correct = 0.0
+    count = 0
+    with torch.no_grad():
+        for X, y in data_loader:
+            X, y = X.to(device), y.to(device)
+            y_pred = model(X)
+            correct += correctly_classified(y_pred, y, select)
+            count += y.numel()
+    return correct / count
 
 
 def evaluate(
@@ -191,6 +216,7 @@ class ExperimentRunner:
         self.lr: float = 0.001
         self.patience = 5
         self.loss_fn = nn.CrossEntropyLoss(ignore_index=CE_LOSS_IGNORE_INDEX)
+        self.use_adam_opt = False
         self.train_loader = None
         self.val_loader = None
 
@@ -213,6 +239,10 @@ class ExperimentRunner:
     def with_data(self, train_loader: DataLoader, val_loader: DataLoader) -> ExperimentRunner:
         self.train_loader = train_loader
         self.val_loader = val_loader
+        return self
+
+    def use_adam(self):
+        self.use_adam_opt = True
         return self
 
     def add_experiments(self, *params) -> ExperimentRunner:
@@ -240,7 +270,9 @@ class ExperimentRunner:
                 plot_name = serialized_params
 
             model = self.model_constr(params).to(device)
-            optimizer = torch.optim.SGD(model.parameters(), lr=self.lr)
+            optimizer = torch.optim.Adam(model.parameters(), lr=self.lr, weight_decay=1e-4) \
+                if self.use_adam_opt else \
+                torch.optim.SGD(model.parameters(), lr=self.lr)
 
             train_losses, val_losses, val_accuracies = train_early_stopping(
                 model,
