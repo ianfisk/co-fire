@@ -60,6 +60,7 @@ def load_surface_fuel_data(
     corresponds to surface fuel code 99, which is "bare ground". This mapping
     is done because nn.CrossEntropyLoss expects values in the range [0, num_categories).
     """
+    # X and y are assumed to be spatially aligned.
     with rasterio.open(embeds_file) as src:
         X = src.read()                 # (bands, rows, cols)
     with rasterio.open(target_file) as src:
@@ -76,8 +77,8 @@ def load_surface_fuel_data(
     y[bad_pixels] = CE_LOSS_IGNORE_INDEX
     X = np.where(np.isfinite(X), X, 0.0)
 
-    train_X, val_X, test_X = tile_data(X)
-    train_y, val_y, test_y = tile_data(y)
+    train_X, val_X, test_X = tile_data(X, tile_size)
+    train_y, val_y, test_y = tile_data(y, tile_size)
 
     train = to_data_loader(train_X, train_y, shuffle=True)
     val = to_data_loader(val_X, val_y)
@@ -134,5 +135,5 @@ def to_data_loader(
     batch_size: int = DEFAULT_BATCH_SIZE
 ) -> DataLoader:
     # nn.CrossEntropyLoss expects longs.
-    dataset = TensorDataset(Tensor(X), Tensor(y).long())
+    dataset = TensorDataset(torch.tensor(X), torch.tensor(y).long())
     return DataLoader(dataset, shuffle=shuffle, batch_size=batch_size)
